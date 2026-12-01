@@ -9,6 +9,9 @@ import WindowsPlatform
 #endif
 import SwiftlyCore
 import SystemPackage
+#if os(Windows)
+import TSCBasic
+#endif
 
 typealias fs = SwiftlyCore.FileSystem
 
@@ -145,6 +148,13 @@ extension SwiftlyCommand {
     }
 
     public static func handlePathChange(_ ctx: SwiftlyCoreContext) async throws {
+#if os(Windows)
+        // PowerShell and cmd search the Path on every command. Only a POSIX shell such as Git Bash,
+        // which sets SHELL, remembers where it found a program and needs `hash -r`.
+        guard let shell = ProcessEnv.block["SHELL"] else {
+            return
+        }
+#else
         let shell =
             if let s = ProcessInfo.processInfo.environment["SHELL"]
         {
@@ -152,6 +162,7 @@ extension SwiftlyCommand {
         } else {
             try await Swiftly.currentPlatform.getShell()
         }
+#endif
 
         // Fish doesn't cache its path, so this instruction is not necessary.
         if !shell.hasSuffix("fish") {

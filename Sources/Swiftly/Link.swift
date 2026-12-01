@@ -43,11 +43,16 @@ struct Link: SwiftlyCommand {
         )
 
         if pathChanged {
+#if os(Windows)
+            await ctx.message("Linked swiftly to Swift \(toolchainVersion.name).")
+            try await Swiftly.handlePathChange(ctx)
+#else
             await ctx.message("""
             Linked swiftly to Swift \(toolchainVersion.name).
 
             \(Messages.refreshShell)
             """)
+#endif
         } else {
             await ctx.message("""
             Swiftly is already linked to Swift \(toolchainVersion.name).

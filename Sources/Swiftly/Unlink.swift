@@ -45,7 +45,11 @@ struct Unlink: SwiftlyCommand {
 
         if pathChanged {
             await ctx.message(Messages.unlinkSuccess)
+#if os(Windows)
+            try await Swiftly.handlePathChange(ctx)
+#else
             await ctx.message(Messages.refreshShell)
+#endif
         }
     }
 
