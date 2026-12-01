@@ -2,6 +2,9 @@ import ArgumentParser
 import Foundation
 import SwiftlyCore
 import SystemPackage
+#if os(Windows)
+import WindowsPlatform
+#endif
 
 public enum SwiftlyVersionMigration {
     case exact(SwiftlyVersion)
@@ -159,6 +162,40 @@ struct Init: SwiftlyCommand {
             """
         }
 
+#if os(Windows)
+        func envPs1(_: SwiftlyCoreContext) -> String {
+            func quoted(_ path: FilePath) -> String {
+                "'\(path.string.replacingOccurrences(of: "'", with: "''"))'"
+            }
+
+            // The byte order mark makes Windows PowerShell read the file as UTF-8 rather than the ANSI code page.
+            return """
+            \u{FEFF}$env:SWIFTLY_HOME_DIR = \(quoted(homeDirRaw))
+            $env:SWIFTLY_BIN_DIR = \(quoted(binDirRaw))
+            $env:SWIFTLY_TOOLCHAINS_DIR = \(quoted(toolchainsDirRaw))
+
+            # Remove SWIFTLY_BIN_DIR from Path if present, then prepend it
+            $env:Path = (@($env:SWIFTLY_BIN_DIR) + ($env:Path -split ';' | Where-Object { $_ -and $_ -ne $env:SWIFTLY_BIN_DIR })) -join ';'
+
+            """
+        }
+
+        func envBat(_: SwiftlyCoreContext) -> String {
+            [
+                "@echo off",
+                "set \"SWIFTLY_HOME_DIR=\(homeDirRaw)\"",
+                "set \"SWIFTLY_BIN_DIR=\(binDirRaw)\"",
+                "set \"SWIFTLY_TOOLCHAINS_DIR=\(toolchainsDirRaw)\"",
+                "",
+                "rem Remove SWIFTLY_BIN_DIR from Path if present, then prepend it",
+                "set \"Path=;%Path%;\"",
+                "call set \"Path=%%Path:;%SWIFTLY_BIN_DIR%;=;%%\"",
+                "set \"Path=%SWIFTLY_BIN_DIR%%Path:~0,-1%\"",
+                "",
+            ].joined(separator: "\r\n")
+        }
+#endif
+
         if var config, !overwrite && !migrations.filter({ $0.matches(config.version) }).isEmpty {
             // This is a simple upgrade from the 0.4.0 pre-releases, or 1.x
 
@@ -243,8 +280,18 @@ struct Init: SwiftlyCommand {
                 msg += "\n"
 #endif
             }
-#if !os(Windows)
-            // Windows has no shell profile; swiftly's installer adds the bin directory to the user's Path.
+#if os(Windows)
+            // Windows has no shell profile; new processes get their Path from the registry.
+            if !noModifyProfile {
+                msg += """
+
+                For your convenience, swiftly will also add \(Swiftly.currentPlatform.swiftlyBinDir(ctx)) to your
+                user Path, so terminals you open from now on can run swiftly and the toolchain commands. This
+                can be suppressed with the '--no-modify-profile' option.
+
+                """
+            }
+#else
             if !noModifyProfile {
                 msg += """
 
@@ -263,6 +310,11 @@ struct Init: SwiftlyCommand {
             }
         }
 
+#if os(Windows)
+        // env.ps1 sets up a PowerShell session and env.bat a cmd one.
+        let envFile = Swiftly.currentPlatform.swiftlyHomeDir(ctx) / "env.ps1"
+        let envBatFile = Swiftly.currentPlatform.swiftlyHomeDir(ctx) / "env.bat"
+#else
         let shell = if let mockedShell = ctx.mockedShell {
             mockedShell
         } else {
@@ -290,6 +342,7 @@ struct Init: SwiftlyCommand {
             . \(Swiftly.currentPlatform.escapePathForShell(envFile))
             """
         }
+#endif
 
         if overwrite {
             try? await fs.remove(atPath: Swiftly.currentPlatform.swiftlyToolchainsDir(ctx))
@@ -325,6 +378,10 @@ struct Init: SwiftlyCommand {
 
         if overwrite || !envFileExists {
             await ctx.message("Creating shell environment file for the user...")
+#if os(Windows)
+            try Data(envPs1(ctx).utf8).write(to: envFile, options: .atomic)
+            try Data(envBat(ctx).utf8).write(to: envBatFile, options: .atomic)
+#else
             var env = ""
             if shell.hasSuffix("fish") {
                 env = envFish(ctx)
@@ -333,9 +390,16 @@ struct Init: SwiftlyCommand {
             }
 
             try Data(env.utf8).write(to: envFile, options: .atomic)
+#endif
         }
 
-#if !os(Windows)
+#if os(Windows)
+        // Tests run init with a mocked home and mustn't touch the registry.
+        if !noModifyProfile && ctx.mockedHomeDir == nil {
+            await ctx.message("Updating user Path...")
+            _ = try UserPath.current.prepend(binDirRaw)
+        }
+#else
         if !noModifyProfile {
             await ctx.message("Updating profile...")
 
@@ -418,7 +482,16 @@ struct Init: SwiftlyCommand {
             }
         }
 
-#if !os(Windows)
+#if os(Windows)
+        if !quietShellFollowup {
+            await ctx.message("""
+            To begin using installed swiftly from your current shell, first run the following command:
+                PowerShell: . \(Swiftly.currentPlatform.escapePathForShell(envFile))
+                cmd:        \(Swiftly.currentPlatform.escapePathForShell(envBatFile))
+
+            """, wrap: false)
+        }
+#else
         if !quietShellFollowup {
             await ctx.message("""
             To begin using installed swiftly from your current shell, first run the following command:
