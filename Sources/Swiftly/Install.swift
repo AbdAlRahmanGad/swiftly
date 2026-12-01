@@ -152,6 +152,22 @@ struct Install: SwiftlyCommand {
     ) async throws -> Bool {
         var pathChanged = false
 
+#if os(Windows)
+        // Stubs need the template in swiftly's home and swiftly.exe in the bin directory. Say which
+        // one is missing instead of making no stubs. Tests use a mocked home, which has neither.
+        if ctx.mockedHomeDir == nil, try await Swiftly.currentPlatform.findSwiftlyBin(ctx) == nil {
+            var missing: [String] = []
+            for file in [Swiftly.currentPlatform.proxyStub(ctx), Swiftly.currentPlatform.swiftlyBinDir(ctx) / "swiftly.exe"]
+                where try await !fs.exists(atPath: file)
+            {
+                missing.append(file.string)
+            }
+            throw SwiftlyError(
+                message: "Can't create swiftly's proxies because \(missing.joined(separator: " and ")) \(missing.count == 1 ? "is" : "are") missing. Run `swiftly init` from the folder that has swiftly.exe and swiftly-stub.exe to put them in place."
+            )
+        }
+#endif
+
         // Create proxies if we have a location where we can point them
         if let proxyTo = try? await Swiftly.currentPlatform.findSwiftlyBin(ctx) {
             // Ensure swiftly doesn't overwrite any existing executables without getting confirmation first.
