@@ -246,6 +246,7 @@ struct Install: SwiftlyCommand {
 #if os(Windows)
             // A stub from an older swiftly still works, but replace it with the current template so
             // every stub matches. Best effort: a stub that's running elsewhere can't be replaced yet.
+            var updated = 0
             for p in existingProxies {
                 let proxy = swiftlyBinDir / p
                 guard !FileManager.default.contentsEqual(atPath: proxy.string, andPath: proxyTo.string) else {
@@ -254,9 +255,13 @@ struct Install: SwiftlyCommand {
                 do {
                     try await fs.remove(atPath: proxy)
                     try await fs.copy(atPath: proxyTo, toPath: proxy)
+                    updated += 1
                 } catch {
                     await ctx.message("warning: couldn't update \(proxy), which may be running: \(error)")
                 }
+            }
+            if updated > 0 {
+                await ctx.message("Updated \(updated) \(updated == 1 ? "proxy" : "proxies") from an older swiftly.")
             }
 
             // Plain `swift` only reaches the proxies when swiftly's bin directory is on the Path ahead of
