@@ -310,13 +310,25 @@ extension Platform {
         self.swiftlyHomeDir(ctx) / "swiftly-stub.exe"
     }
 
-    // On Windows, swiftly's own installer puts swiftly.exe in place. What's left is the stub
-    // template, which ships next to swiftly.exe: copy it into swiftly's home if it's missing or
-    // differs from the one this swiftly came with.
+    // Copy swiftly.exe into the bin directory, where the stubs look for it, and the stub template,
+    // which ships next to swiftly.exe, into swiftly's home. Each is copied only if it's missing or
+    // differs. A copy, not a move as on Linux and macOS, since a running .exe can't be moved.
     public func installSwiftlyBin(_ ctx: SwiftlyCoreContext) async throws {
         guard ctx.mockedHomeDir == nil, let executable = Bundle.main.executableURL else {
             return
         }
+
+        // Running from the bin directory compares the file with itself, so nothing is copied.
+        let running = FilePath(executable.path)
+        let binCopy = self.swiftlyBinDir(ctx) / "swiftly.exe"
+        if !FileManager.default.contentsEqual(atPath: running.string, andPath: binCopy.string) {
+            await ctx.message("Installing swiftly in \(binCopy)...")
+            if try await fs.exists(atPath: binCopy) {
+                try await fs.remove(atPath: binCopy)
+            }
+            try await fs.copy(atPath: running, toPath: binCopy)
+        }
+
         let shipped = FilePath(
             executable.deletingLastPathComponent().appendingPathComponent("swiftly-stub.exe", isDirectory: false).path
         )
