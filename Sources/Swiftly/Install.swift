@@ -165,10 +165,20 @@ struct Install: SwiftlyCommand {
                     "Toolchain \(version) could not be located in \(toolchainBinDir). You can try `swiftly uninstall \(version)` to uninstall it and then `swiftly install \(version)` to install it again."
                 )
             }
+#if os(Windows)
             let toolchainBinDirContents = try await fs.ls(atPath: toolchainBinDir)
+                .filter { Swiftly.currentPlatform.needsProxy(forToolchainFile: $0) }
+#else
+            let toolchainBinDirContents = try await fs.ls(atPath: toolchainBinDir)
+#endif
 
             var existingProxies: [String] = []
 
+#if os(Windows)
+            for bin in swiftlyBinDirContents where await Swiftly.currentPlatform.isProxy(swiftlyBinDir / bin) {
+                existingProxies.append(bin)
+            }
+#else
             for bin in swiftlyBinDirContents {
                 do {
                     let linkTarget = try await fs.readlink(atPath: swiftlyBinDir / bin)
@@ -177,6 +187,7 @@ struct Install: SwiftlyCommand {
                     }
                 } catch { continue }
             }
+#endif
 
             let overwrite = Set(toolchainBinDirContents).subtracting(existingProxies).intersection(
                 swiftlyBinDirContents)
@@ -207,7 +218,11 @@ struct Install: SwiftlyCommand {
                     try await fs.remove(atPath: proxy)
                 }
 
+#if os(Windows)
+                try await fs.copy(atPath: proxyTo, toPath: proxy)
+#else
                 try await fs.symlink(atPath: proxy, linkPath: proxyTo)
+#endif
 
                 pathChanged = true
             }

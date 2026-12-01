@@ -304,14 +304,73 @@ extension Platform {
 
 #elseif os(Windows)
 
-    // On Windows, swiftly's own installer puts swiftly.exe in place, so there's nothing to move.
-    public func installSwiftlyBin(_: SwiftlyCoreContext) async throws {}
+    /// The stub that swiftly copies to swift.exe, swiftc.exe and so on in its bin directory.
+    /// It lives in swiftly's home, off the Path, so it can't be run as a command itself.
+    public func proxyStub(_ ctx: SwiftlyCoreContext) -> FilePath {
+        self.swiftlyHomeDir(ctx) / "swiftly-stub.exe"
+    }
 
-    // Proxies on Windows are stub executables rather than links to swiftly, so there's no
-    // swiftly binary for them to point at yet.
-    public func findSwiftlyBin(_: SwiftlyCoreContext) async throws -> FilePath? {
-        nil
+    // On Windows, swiftly's own installer puts swiftly.exe in place. What's left is the stub
+    // template, which ships next to swiftly.exe: copy it into swiftly's home if it's missing or
+    // differs from the one this swiftly came with.
+    public func installSwiftlyBin(_ ctx: SwiftlyCoreContext) async throws {
+        guard ctx.mockedHomeDir == nil, let executable = Bundle.main.executableURL else {
+            return
+        }
+        let shipped = FilePath(
+            executable.deletingLastPathComponent().appendingPathComponent("swiftly-stub.exe", isDirectory: false).path
+        )
+        let installed = self.proxyStub(ctx)
+        guard try await fs.exists(atPath: shipped) else {
+            return
+        }
+        if try await fs.exists(atPath: installed) {
+            if FileManager.default.contentsEqual(atPath: shipped.string, andPath: installed.string) {
+                return
+            }
+            try await fs.remove(atPath: installed)
+        }
+        try await fs.copy(atPath: shipped, toPath: installed)
+    }
+
+    // Proxies on Windows are copies of the stub, which runs the swiftly.exe next to it, so
+    // proxies need both the stub and swiftly.exe in the bin directory.
+    public func findSwiftlyBin(_ ctx: SwiftlyCoreContext) async throws -> FilePath? {
+        let stub = self.proxyStub(ctx)
+        guard try await fs.exists(atPath: stub),
+              try await fs.exists(atPath: self.swiftlyBinDir(ctx) / "swiftly.exe")
+        else {
+            return nil
+        }
+        return stub
+    }
+
+    // Proxies are copies of the stub (see `findSwiftlyBin`), one for every program in the
+    // toolchain's bin directory. Symbolic links would need extra privileges, and a hard link to
+    // swiftly.exe would keep self-update from replacing it while a proxy runs.
+
+    /// Whether a file in a toolchain's bin directory gets a proxy: every program except swiftly.exe.
+    public func needsProxy(forToolchainFile name: String) -> Bool {
+        let file = FilePath(name)
+        return file.extension?.lowercased() == "exe" && file.stem?.lowercased() != "swiftly"
+    }
+
+    /// Whether `path` is one of swiftly's proxies. Any version of the stub counts, recognized by the
+    /// marker it carries. Comparing with the current template instead would make a stub from an older
+    /// swiftly look like someone else's program after an update.
+    public func isProxy(_ path: FilePath) async -> Bool {
+        guard self.needsProxy(forToolchainFile: path.lastComponent?.string ?? ""),
+              let contents = try? await fs.cat(atPath: path)
+        else {
+            return false
+        }
+        return contents.range(of: proxyStubMarker) != nil
     }
 
 #endif
 }
+
+#if os(Windows)
+/// Matches `stubMarker` in Sources/SwiftlyStub/main.swift.
+private let proxyStubMarker = Data("swiftly-proxy-stub-7f3c1e9a".utf8)
+#endif

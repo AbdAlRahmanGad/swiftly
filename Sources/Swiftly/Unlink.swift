@@ -54,12 +54,18 @@ struct Unlink: SwiftlyCommand {
             let swiftlyBinDir = Swiftly.currentPlatform.swiftlyBinDir(ctx)
             let swiftlyBinDirContents = (try? await fs.ls(atPath: swiftlyBinDir)) ?? [String]()
             var proxies = [String]()
+#if os(Windows)
+            for file in swiftlyBinDirContents where await Swiftly.currentPlatform.isProxy(swiftlyBinDir / file) {
+                proxies.append(file)
+            }
+#else
             for file in swiftlyBinDirContents {
                 let linkTarget = try? await fs.readlink(atPath: swiftlyBinDir / file)
                 if linkTarget == proxyTo {
                     proxies.append(file)
                 }
             }
+#endif
             return proxies
         }
         return []
@@ -95,6 +101,12 @@ extension SwiftlyCommand {
             if await (swiftlyBinDir / file).linksTo(proxyTo) {
                 return true
             }
+#if os(Windows)
+            // Proxies on Windows are copies of a stub, not links.
+            if await Swiftly.currentPlatform.isProxy(swiftlyBinDir / file) {
+                return true
+            }
+#endif
         }
 
         return false

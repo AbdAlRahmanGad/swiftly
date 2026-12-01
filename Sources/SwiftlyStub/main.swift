@@ -11,6 +11,11 @@ import WinSDK
 
 let stubVersion = 1
 
+/// How swiftly recognizes a stub of any version in its bin directory, so an outdated one is
+/// refreshed instead of being mistaken for someone else's program. It must stay in the binary
+/// unchanged; it's printed below so the optimizer keeps it. Matches `proxyStubMarker` in SwiftlyCore.
+let stubMarker = "swiftly-proxy-stub-7f3c1e9a"
+
 func die(_ message: String) -> Never {
     var bytes = Array("swiftly-stub: \(message)\n".utf8)
     var written: DWORD = 0
@@ -78,7 +83,7 @@ let pathString = String(decoding: path.prefix { $0 != 0 }, as: UTF16.self)
 // Run as itself (the template in swiftly's home), say what it is.
 let fileName = String(decodingCString: PathFindFileNameW(path), as: UTF16.self)
 if fileName.lowercased() == "swiftly-stub.exe" {
-    print("swiftly-stub \(stubVersion): copies of this file run the swiftly.exe beside them for the tool they're named after")
+    print("swiftly-stub \(stubVersion) (\(stubMarker)): copies of this file run the swiftly.exe beside them for the tool they're named after")
     exit(0)
 }
 
