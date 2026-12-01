@@ -113,7 +113,10 @@ public struct Windows: Platform {
     /// Versions that don't parse as a `ToolchainVersion` are left out.
     private func installedToolchains(_ ctx: SwiftlyCoreContext) -> [(version: ToolchainVersion, root: FilePath)] {
         MsiEnumeration.installed(cacheFile: self.swiftlyHomeDir(ctx) / "msi-cache.json").compactMap { swift in
-            guard let root = swift.toolchains.first, let version = try? ToolchainVersion(parsing: swift.version) else {
+            guard
+                let version = try? ToolchainVersion(parsing: swift.version),
+                let root = swift.completeToolchainRoot()
+            else {
                 return nil
             }
             return (version, root)

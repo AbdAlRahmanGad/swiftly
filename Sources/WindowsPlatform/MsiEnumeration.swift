@@ -1,5 +1,6 @@
 import CMsi
 import Foundation
+import SwiftlyCore
 import SystemPackage
 import WinSDK
 
@@ -15,6 +16,22 @@ struct InstalledSwift: Equatable {
     var sdks: [FilePath]
     /// Runtime `usr\bin` folders, each of which holds `swiftCore.dll`.
     var runtimes: [FilePath] = []
+
+    /// A toolchain root whose compiler, runtime, and SDK files are all present.
+    func completeToolchainRoot() -> FilePath? {
+        let hasRuntime = self.runtimes.contains {
+            FileManager.default.fileExists(atPath: ($0 / "swiftCore.dll").string)
+        }
+        let hasSDK = self.sdks.contains {
+            FileManager.default.fileExists(atPath: ($0 / "SDKSettings.json").string)
+        }
+        guard hasRuntime, hasSDK else {
+            return nil
+        }
+        return self.toolchains.first {
+            FileManager.default.fileExists(atPath: ($0 / "usr" / "bin" / "swift.exe").string)
+        }
+    }
 }
 
 /// Finds installed Swift toolchains, SDKs and runtimes using only what Windows Installer has

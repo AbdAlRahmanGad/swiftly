@@ -1,9 +1,40 @@
 #if os(Windows)
+import Foundation
+import SwiftlyCore
 import SystemPackage
 import Testing
 @testable import WindowsPlatform
 
 @Suite struct MsiEnumerationTests {
+    private func makeInstalledSwift(
+        toolchainName: String = "6.4.1+Asserts"
+    ) throws -> (installed: InstalledSwift, root: FilePath, files: [FilePath]) {
+        let root = FilePath(
+            FileManager.default.temporaryDirectory
+                .appendingPathComponent("swiftly-msi-\(UUID())").path
+        )
+        let toolchain = root / "Toolchains" / toolchainName
+        let runtime = root / "Runtimes" / "6.4.1" / "usr" / "bin"
+        let sdk = root / "Platforms" / "6.4.1" / "Windows.sdk"
+        let files = [
+            toolchain / "usr" / "bin" / "swift.exe",
+            runtime / "swiftCore.dll",
+            sdk / "SDKSettings.json",
+        ]
+        for file in files {
+            try FileManager.default.createDirectory(
+                atPath: file.removingLastComponent().string,
+                withIntermediateDirectories: true
+            )
+            FileManager.default.createFile(atPath: file.string, contents: Data())
+        }
+        return (
+            InstalledSwift(version: "6.4.1", toolchains: [toolchain], sdks: [sdk], runtimes: [runtime]),
+            root,
+            files
+        )
+    }
+
     @Test("Groups MSI products by Swift version")
     func groupsMsiProductsByVersion() throws {
         let oldRuntime = #"C:\Program Files\Swift\Runtimes\6.3.3\usr\bin\swiftCore.dll"#
@@ -75,6 +106,24 @@ import Testing
                 == .runtime(FilePath(runtimeBin))
         )
         #expect(MsiEnumeration.piece(forKeyFile: #"\#(toolchain)\README.txt"#) == nil)
+    }
+
+    @Test("Validates the official layout and required files")
+    func validatesCompleteToolchain() throws {
+        let complete = try self.makeInstalledSwift()
+        defer { try? FileManager.default.removeItem(atPath: complete.root.string) }
+
+        #expect(complete.installed.completeToolchainRoot() == complete.installed.toolchains.first)
+
+        for file in complete.files {
+            try FileManager.default.removeItem(atPath: file.string)
+            #expect(complete.installed.completeToolchainRoot() == nil)
+            FileManager.default.createFile(atPath: file.string, contents: Data())
+        }
+
+        let wrongLayout = try self.makeInstalledSwift(toolchainName: "6.4.1+NoAsserts")
+        defer { try? FileManager.default.removeItem(atPath: wrongLayout.root.string) }
+        #expect(wrongLayout.installed.completeToolchainRoot() == wrongLayout.installed.toolchains.first)
     }
 }
 #endif
