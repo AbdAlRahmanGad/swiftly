@@ -259,12 +259,20 @@ struct Install: SwiftlyCommand {
                 }
             }
 
-            // The swift.org installer puts its toolchain on the user's Path. If that, or any other
-            // swift.exe, comes before swiftly's bin directory, plain `swift` never reaches the proxies.
-            if let first = await Swiftly.currentPlatform.pathEntryShadowingProxies() {
+            // Plain `swift` only reaches the proxies when swiftly's bin directory is on the Path ahead of
+            // any other swift.exe, such as the one the swift.org installer puts on the user's Path.
+            switch await Swiftly.currentPlatform.proxyPathProblem(ctx) {
+            case let .shadowedBy(entry):
                 await ctx.message(
-                    "warning: \(first) comes before \(swiftlyBinDir) on your Path, so `swift` runs the swift.exe there instead of the toolchain swiftly selects. Move \(swiftlyBinDir) ahead of it in your user Path, or remove that entry, then open a new terminal."
+                    "warning: \(entry) comes before \(swiftlyBinDir) on your Path, so `swift` runs the swift.exe there instead of the toolchain swiftly selects. Move \(swiftlyBinDir) ahead of it in your user Path, then open a new terminal."
                 )
+            case .binDirMissing:
+                await ctx.message(
+                    "warning: \(swiftlyBinDir) isn't on your Path, so `swift` doesn't run the toolchain swiftly selects. Add it to the front of your user Path and open a new terminal, or use it in this PowerShell terminal with:"
+                )
+                await ctx.message("    $env:Path = \"\(swiftlyBinDir);$env:Path\"", wrap: false)
+            case nil:
+                break
             }
 #endif
         }

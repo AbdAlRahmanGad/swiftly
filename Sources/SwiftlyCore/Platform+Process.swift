@@ -83,18 +83,35 @@ extension Platform {
         return environment
     }
 
-    /// The first Path entry with a swift.exe, unless that swift.exe is swiftly's proxy. A plain
-    /// `swift` runs the swift.exe in that entry instead of the proxy.
-    public func pathEntryShadowingProxies() async -> String? {
+    /// Why a plain `swift` in a terminal with this process's Path wouldn't reach swiftly's proxy, or
+    /// nil if it would.
+    public func proxyPathProblem(_ ctx: SwiftlyCoreContext) async -> ProxyPathProblem? {
+        let swiftlyBinDir = self.swiftlyBinDir(ctx)
+        var shadowing: String?
         for entry in (ProcessEnv.block["Path"] ?? "").split(separator: ";").map({ String($0) }) {
             let swift = FilePath(entry) / "swift.exe"
-            guard (try? await fs.exists(atPath: swift)) ?? false else {
-                continue
+            // The proxy is reached here, either through swiftly's bin directory or an entry naming it
+            // another way; any swift.exe found before it shadows it.
+            let isProxy = await self.isProxy(swift)
+            if FilePath(entry) == swiftlyBinDir || isProxy {
+                return shadowing.map { .shadowedBy($0) }
             }
-            return await self.isProxy(swift) ? nil : entry
+            if shadowing == nil, (try? await fs.exists(atPath: swift)) ?? false {
+                shadowing = entry
+            }
         }
-        return nil
+        return .binDirMissing
     }
 
 #endif
 }
+
+#if os(Windows)
+/// Why a plain `swift` wouldn't reach swiftly's proxy.
+public enum ProxyPathProblem: Equatable, Sendable {
+    /// The swift.exe in this Path entry comes before swiftly's bin directory.
+    case shadowedBy(String)
+    /// Swiftly's bin directory isn't on the Path.
+    case binDirMissing
+}
+#endif
