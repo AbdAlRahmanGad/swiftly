@@ -25,6 +25,25 @@ let httpTransportDependencies: [Target.Dependency] = [
 ]
 #endif
 
+// On Windows, swiftly's proxies are copies of a small stub executable instead of symbolic links.
+#if os(Windows)
+let proxyStubProducts: [Product] = [
+    .executable(
+        name: "swiftly-stub",
+        targets: ["SwiftlyStub"]
+    ),
+]
+let proxyStubTargets: [Target] = [
+    .executableTarget(
+        name: "SwiftlyStub",
+        path: "Sources/SwiftlyStub"
+    ),
+]
+#else
+let proxyStubProducts: [Product] = []
+let proxyStubTargets: [Target] = []
+#endif
+
 let package = Package(
     name: "swiftly",
     platforms: [
@@ -39,7 +58,7 @@ let package = Package(
             name: "test-swiftly",
             targets: ["TestSwiftly"]
         ),
-    ],
+    ] + proxyStubProducts,
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
         .package(url: "https://github.com/swift-server/async-http-client", from: "1.24.0"),
@@ -216,5 +235,5 @@ let package = Package(
             ],
             swiftSettings: swiftSettings
         ),
-    ]
+    ] + proxyStubTargets
 )
