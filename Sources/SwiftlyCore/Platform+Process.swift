@@ -83,5 +83,18 @@ extension Platform {
         return environment
     }
 
+    /// The first Path entry with a swift.exe, unless that swift.exe is swiftly's proxy. A plain
+    /// `swift` runs the swift.exe in that entry instead of the proxy.
+    public func pathEntryShadowingProxies() async -> String? {
+        for entry in (ProcessEnv.block["Path"] ?? "").split(separator: ";").map({ String($0) }) {
+            let swift = FilePath(entry) / "swift.exe"
+            guard (try? await fs.exists(atPath: swift)) ?? false else {
+                continue
+            }
+            return await self.isProxy(swift) ? nil : entry
+        }
+        return nil
+    }
+
 #endif
 }

@@ -242,6 +242,14 @@ struct Install: SwiftlyCommand {
                     await ctx.message("warning: couldn't update \(proxy), which may be running: \(error)")
                 }
             }
+
+            // The swift.org installer puts its toolchain on the user's Path. If that, or any other
+            // swift.exe, comes before swiftly's bin directory, plain `swift` never reaches the proxies.
+            if let first = await Swiftly.currentPlatform.pathEntryShadowingProxies() {
+                await ctx.message(
+                    "warning: \(first) comes before \(swiftlyBinDir) on your Path, so `swift` runs the swift.exe there instead of the toolchain swiftly selects. Move \(swiftlyBinDir) ahead of it in your user Path, or remove that entry, then open a new terminal."
+                )
+            }
 #endif
         }
         return pathChanged
