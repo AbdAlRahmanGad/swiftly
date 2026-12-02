@@ -87,6 +87,36 @@ import Testing
         #expect(current.runtimes == [FilePath(runtimeBin)])
     }
 
+    @Test("Finds partial toolchains without exposing unrelated products")
+    func findsPartialToolchainsForUninstall() throws {
+        let compiler = #"C:\Program Files\Swift\Toolchains\6.4.1+Asserts\usr\bin\swift.exe"#
+        let sameVersionReadme = #"C:\Program Files\Swift\Tools\6.4.1\README.txt"#
+        let unrelatedReadme = #"C:\Program Files\Swift\Tools\7.0.0\README.txt"#
+        let installed = MsiEnumeration.makeInstalledSwiftProducts(
+            [
+                (productCode: "{COMPILER}", version: "6.4.1"),
+                (productCode: "{SAME-VERSION-OTHER}", version: "6.4.1"),
+                (productCode: "{UNRELATED}", version: "7.0.0"),
+            ],
+            paths: [
+                "{COMPILER}": [compiler],
+                "{SAME-VERSION-OTHER}": [sameVersionReadme],
+                "{UNRELATED}": [unrelatedReadme],
+            ]
+        )
+
+        let partial = try #require(installed.first(where: { $0.version == "6.4.1" }))
+        #expect(partial.completeToolchainRoot() == nil)
+        #expect(partial.removableProductCodes() == ["{COMPILER}"])
+
+        let unrelated = try #require(installed.first(where: { $0.version == "7.0.0" }))
+        #expect(unrelated.removableProductCodes().isEmpty)
+        #expect(
+            Windows.removableToolchainVersions(from: installed)
+                == [try ToolchainVersion(parsing: "6.4.1")]
+        )
+    }
+
     @Test("Classifies Swift component key files")
     func classifiesKeyFiles() {
         let toolchain = #"C:\Program Files\Swift\Toolchains\6.4.1+Asserts"#

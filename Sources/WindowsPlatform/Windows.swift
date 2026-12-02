@@ -99,6 +99,23 @@ public struct Windows: Platform {
         return Set(self.installedToolchains(ctx).map(\.version))
     }
 
+    /// Versions with registered Swift MSI products, including incomplete installations.
+    public func registeredToolchainsForUninstall(_ ctx: SwiftlyCoreContext) throws -> Set<ToolchainVersion> {
+        guard ctx.mockedHomeDir == nil else {
+            return []
+        }
+        return Self.removableToolchainVersions(from: try MsiEnumeration.installedSwiftProducts())
+    }
+
+    static func removableToolchainVersions(from installed: [InstalledSwift]) -> Set<ToolchainVersion> {
+        Set(installed.compactMap { swift in
+            guard !swift.removableProductCodes().isEmpty else {
+                return nil
+            }
+            return try? ToolchainVersion(parsing: swift.version)
+        })
+    }
+
     public func findToolchainLocation(_ ctx: SwiftlyCoreContext, _ toolchain: ToolchainVersion) async throws -> FilePath {
         guard ctx.mockedHomeDir == nil else {
             return self.swiftlyToolchainsDir(ctx) / toolchain.identifier
