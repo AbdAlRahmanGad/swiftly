@@ -152,6 +152,22 @@ struct Install: SwiftlyCommand {
     ) async throws -> Bool {
         var pathChanged = false
 
+#if os(Windows)
+        // Stubs need the template in swiftly's home and swiftly.exe in the bin directory. Say which
+        // one is missing instead of making no stubs. Tests use a mocked home, which has neither.
+        if ctx.mockedHomeDir == nil, try await Swiftly.currentPlatform.findSwiftlyBin(ctx) == nil {
+            var missing: [String] = []
+            for file in [Swiftly.currentPlatform.proxyStub(ctx), Swiftly.currentPlatform.swiftlyBinDir(ctx) / "swiftly.exe"]
+                where try await !fs.exists(atPath: file)
+            {
+                missing.append(file.string)
+            }
+            throw SwiftlyError(
+                message: "Can't create swiftly's proxies because \(missing.joined(separator: " and ")) \(missing.count == 1 ? "is" : "are") missing. Run `swiftly init` from the folder that has swiftly.exe and swiftly-stub.exe to put them in place."
+            )
+        }
+#endif
+
         // Create proxies if we have a location where we can point them
         if let proxyTo = try? await Swiftly.currentPlatform.findSwiftlyBin(ctx) {
             // Ensure swiftly doesn't overwrite any existing executables without getting confirmation first.
@@ -165,10 +181,20 @@ struct Install: SwiftlyCommand {
                     "Toolchain \(version) could not be located in \(toolchainBinDir). You can try `swiftly uninstall \(version)` to uninstall it and then `swiftly install \(version)` to install it again."
                 )
             }
+#if os(Windows)
             let toolchainBinDirContents = try await fs.ls(atPath: toolchainBinDir)
+                .filter { Swiftly.currentPlatform.needsProxy(forToolchainFile: $0) }
+#else
+            let toolchainBinDirContents = try await fs.ls(atPath: toolchainBinDir)
+#endif
 
             var existingProxies: [String] = []
 
+#if os(Windows)
+            for bin in swiftlyBinDirContents where await Swiftly.currentPlatform.isProxy(swiftlyBinDir / bin) {
+                existingProxies.append(bin)
+            }
+#else
             for bin in swiftlyBinDirContents {
                 do {
                     let linkTarget = try await fs.readlink(atPath: swiftlyBinDir / bin)
@@ -177,6 +203,7 @@ struct Install: SwiftlyCommand {
                     }
                 } catch { continue }
             }
+#endif
 
             let overwrite = Set(toolchainBinDirContents).subtracting(existingProxies).intersection(
                 swiftlyBinDirContents)
@@ -207,10 +234,52 @@ struct Install: SwiftlyCommand {
                     try await fs.remove(atPath: proxy)
                 }
 
+#if os(Windows)
+                try await fs.copy(atPath: proxyTo, toPath: proxy)
+#else
                 try await fs.symlink(atPath: proxy, linkPath: proxyTo)
+#endif
 
                 pathChanged = true
             }
+
+#if os(Windows)
+            // A stub from an older swiftly still works, but replace it with the current template so
+            // every stub matches. Best effort: a stub that's running elsewhere can't be replaced yet.
+            var updated = 0
+            for p in existingProxies {
+                let proxy = swiftlyBinDir / p
+                guard !FileManager.default.contentsEqual(atPath: proxy.string, andPath: proxyTo.string) else {
+                    continue
+                }
+                do {
+                    try await fs.remove(atPath: proxy)
+                    try await fs.copy(atPath: proxyTo, toPath: proxy)
+                    updated += 1
+                } catch {
+                    await ctx.message("warning: couldn't update \(proxy), which may be running: \(error)")
+                }
+            }
+            if updated > 0 {
+                await ctx.message("Updated \(updated) \(updated == 1 ? "proxy" : "proxies") from an older swiftly.")
+            }
+
+            // Plain `swift` only reaches the proxies when swiftly's bin directory is on the Path ahead of
+            // any other swift.exe, such as the one the swift.org installer puts on the user's Path.
+            switch await Swiftly.currentPlatform.proxyPathProblem(ctx) {
+            case let .shadowedBy(entry):
+                await ctx.message(
+                    "warning: \(entry) comes before \(swiftlyBinDir) on your Path, so `swift` runs the swift.exe there instead of the toolchain swiftly selects. Move \(swiftlyBinDir) ahead of it in your user Path, then open a new terminal."
+                )
+            case .binDirMissing:
+                await ctx.message(
+                    "warning: \(swiftlyBinDir) isn't on your Path, so `swift` doesn't run the toolchain swiftly selects. Add it to the front of your user Path and open a new terminal, or use it in this PowerShell terminal with:"
+                )
+                await ctx.message("    $env:Path = \"\(swiftlyBinDir);$env:Path\"", wrap: false)
+            case nil:
+                break
+            }
+#endif
         }
         return pathChanged
     }

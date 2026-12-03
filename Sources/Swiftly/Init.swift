@@ -2,6 +2,9 @@ import ArgumentParser
 import Foundation
 import SwiftlyCore
 import SystemPackage
+#if os(Windows)
+import WindowsPlatform
+#endif
 
 public enum SwiftlyVersionMigration {
     case exact(SwiftlyVersion)
@@ -243,8 +246,18 @@ struct Init: SwiftlyCommand {
                 msg += "\n"
 #endif
             }
-#if !os(Windows)
-            // Windows has no shell profile; swiftly's installer adds the bin directory to the user's Path.
+#if os(Windows)
+            // Windows has no shell profile; new processes get their Path from the registry.
+            if !noModifyProfile {
+                msg += """
+
+                For your convenience, swiftly will also add \(Swiftly.currentPlatform.swiftlyBinDir(ctx)) to your
+                user Path, so terminals you open from now on find swiftly and the toolchain commands. This can
+                be suppressed with the '--no-modify-profile' option.
+
+                """
+            }
+#else
             if !noModifyProfile {
                 msg += """
 
@@ -381,6 +394,13 @@ struct Init: SwiftlyCommand {
                 try Data(sourceLine.utf8).append(to: profileHome)
             }
         }
+#else
+        // Tests run init with a mocked home and mustn't touch the registry.
+        if !noModifyProfile && ctx.mockedHomeDir == nil {
+            if try UserPath.current.prepend(binDirRaw) {
+                await ctx.message("Added \(binDirRaw) to your user Path.")
+            }
+        }
 #endif
 
         var postInstall: String?
@@ -418,7 +438,16 @@ struct Init: SwiftlyCommand {
             }
         }
 
-#if !os(Windows)
+#if os(Windows)
+        if !quietShellFollowup {
+            await ctx.message("""
+            To begin using installed swiftly, open a new terminal. To use it in this one, run the following command:
+                PowerShell: $env:Path = "\(binDirRaw);$env:Path"
+                cmd:        set "PATH=\(binDirRaw);%PATH%"
+
+            """, wrap: false)
+        }
+#else
         if !quietShellFollowup {
             await ctx.message("""
             To begin using installed swiftly from your current shell, first run the following command:

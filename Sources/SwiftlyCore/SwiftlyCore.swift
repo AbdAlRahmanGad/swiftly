@@ -133,9 +133,19 @@ public struct SwiftlyCoreContext: Sendable {
         }
 
         while true {
+#if os(Windows)
+            // Windows PowerShell pipes input with a UTF-8 byte-order mark first and "\r\n" line endings,
+            // so `'n' | swiftly init` would otherwise be rejected and then read as the default.
+            let answer =
+                (await self.readLine(prompt: "Proceed? \(options)")
+                        ?? (defaultBehavior ? "y" : "n"))
+                    .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+                    .lowercased()
+#else
             let answer =
                 (await self.readLine(prompt: "Proceed? \(options)")
                         ?? (defaultBehavior ? "y" : "n")).lowercased()
+#endif
 
             guard ["y", "n", ""].contains(answer) else {
                 await self.message(
