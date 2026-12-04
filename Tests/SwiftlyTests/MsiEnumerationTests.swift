@@ -115,6 +115,10 @@ import Testing
             Windows.removableToolchainVersions(from: installed)
                 == [try ToolchainVersion(parsing: "6.4.1")]
         )
+        #expect(
+            Windows.incompleteToolchainVersions(from: installed)
+                == [try ToolchainVersion(parsing: "6.4.1")]
+        )
     }
 
     @Test("Classifies Swift component key files")

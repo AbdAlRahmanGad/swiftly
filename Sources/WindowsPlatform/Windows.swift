@@ -116,6 +116,23 @@ public struct Windows: Platform {
         })
     }
 
+    /// Registered Swift versions whose required toolchain layout or files are missing.
+    public func incompleteToolchains(_ ctx: SwiftlyCoreContext) throws -> Set<ToolchainVersion> {
+        guard ctx.mockedHomeDir == nil else {
+            return []
+        }
+        return Self.incompleteToolchainVersions(from: try MsiEnumeration.installedSwiftProducts())
+    }
+
+    static func incompleteToolchainVersions(from installed: [InstalledSwift]) -> Set<ToolchainVersion> {
+        Set(installed.compactMap { swift in
+            guard !swift.removableProductCodes().isEmpty, swift.completeToolchainRoot() == nil else {
+                return nil
+            }
+            return try? ToolchainVersion(parsing: swift.version)
+        })
+    }
+
     public func findToolchainLocation(_ ctx: SwiftlyCoreContext, _ toolchain: ToolchainVersion) async throws -> FilePath {
         guard ctx.mockedHomeDir == nil else {
             return self.swiftlyToolchainsDir(ctx) / toolchain.identifier

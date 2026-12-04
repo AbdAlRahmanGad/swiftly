@@ -181,4 +181,35 @@ import Testing
         #expect(!description.contains("Swift 5.8.1"))
         #expect(!description.contains("snapshot"))
     }
+
+    @Test func incompleteInstalledToolchainInfo() throws {
+        let toolchain = InstallToolchainInfo(
+            version: Self.testStableVersionInfo,
+            inUse: false,
+            isDefault: false,
+            location: nil,
+            isComplete: false
+        )
+
+        #expect(toolchain.description.hasSuffix("[incomplete]"))
+
+        let encoded = try JSONEncoder().encode(toolchain)
+        let json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(json["isComplete"] as? Bool == false)
+        #expect(json["location"] == nil)
+
+        let decoded = try JSONDecoder().decode(InstallToolchainInfo.self, from: encoded)
+        #expect(decoded.isComplete == false)
+        #expect(decoded.location == nil)
+
+        let complete = InstallToolchainInfo(
+            version: Self.testStableVersionInfo,
+            inUse: false,
+            isDefault: false,
+            location: #"C:\Swift\Toolchains\5.8.1+Asserts"#
+        )
+        let completeJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(complete)) as? [String: Any]
+        #expect(complete.isComplete == nil)
+        #expect(completeJSON?["isComplete"] == nil)
+    }
 }
