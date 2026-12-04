@@ -42,7 +42,9 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     /// Read the config file from disk.
-    public static func load(_ ctx: SwiftlyCoreContext) async throws -> Config {
+    /// `discover` replaces `installedToolchains` with the toolchains the platform reports.
+    /// An update check passes `false` so it does not write that set back to disk.
+    public static func load(_ ctx: SwiftlyCoreContext, discover: Bool = true) async throws -> Config {
         var config: Config
         do {
             let configFile = Swiftly.currentPlatform.swiftlyConfigFile(ctx)
@@ -57,7 +59,7 @@ public struct Config: Codable, Equatable, Sendable {
             throw SwiftlyError(message: msg)
         }
 
-        if let discovered = try await Swiftly.currentPlatform.discoverInstalledToolchains(ctx) {
+        if discover, let discovered = try await Swiftly.currentPlatform.discoverInstalledToolchains(ctx) {
             config.installedToolchains = discovered
         }
         return config
@@ -118,10 +120,10 @@ extension Config {
         _ ctx: SwiftlyCoreContext,
         to latest: SwiftlyVersion,
     ) async throws {
-        try await Config.update(ctx) { config in
-            config.lastSwiftlyVersionCheck = ctx.now()
-            config.latestSwiftlyVersion = latest
-        }
+        var config = try await Config.load(ctx, discover: false)
+        config.lastSwiftlyVersionCheck = ctx.now()
+        config.latestSwiftlyVersion = latest
+        try config.save(ctx)
     }
 }
 

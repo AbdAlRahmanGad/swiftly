@@ -65,19 +65,22 @@ struct Uninstall: SwiftlyCommand {
     }
 
     mutating func run(_ ctx: SwiftlyCoreContext) async throws {
+        let registered = try Swiftly.currentPlatform.registeredToolchainsForUninstall(ctx)
         let versionUpdateReminder = try await validateSwiftly(ctx)
         defer {
             versionUpdateReminder()
         }
 
         let startingConfig = try await Config.load(ctx)
-        let selectionResult = try await parseAndValidateToolchainSelectors(startingConfig)
+        var selectionConfig = startingConfig
+        selectionConfig.installedToolchains.formUnion(registered)
+        let selectionResult = try await parseAndValidateToolchainSelectors(selectionConfig, usable: startingConfig)
         let confirmedToolchains = try await handleErrorsAndGetConfirmation(ctx, selectionResult)
 
         try await executeUninstalls(ctx, confirmedToolchains, startingConfig)
     }
 
-    private func parseAndValidateToolchainSelectors(_ config: Config) async throws -> ToolchainSelectionResult {
+    private func parseAndValidateToolchainSelectors(_ config: Config, usable: Config) async throws -> ToolchainSelectionResult {
         var allToolchains: Set<ToolchainVersion> = Set()
         var selectorToToolchains: [String: [ToolchainVersion]] = [:]
         var invalidSelectors: [String] = []
@@ -90,7 +93,7 @@ struct Uninstall: SwiftlyCommand {
                 selectorToToolchains[toolchainSelector] = allInstalledToolchains
             } else {
                 do {
-                    let installedToolchains = try processIndividualSelector(toolchainSelector, config)
+                    let installedToolchains = try processIndividualSelector(toolchainSelector, config, usable: usable)
 
                     if installedToolchains.isEmpty {
                         noMatchSelectors.append(toolchainSelector)
@@ -118,9 +121,11 @@ struct Uninstall: SwiftlyCommand {
         }
     }
 
-    private func processIndividualSelector(_ selector: String, _ config: Config) throws -> [ToolchainVersion] {
+    private func processIndividualSelector(_ selector: String, _ config: Config, usable: Config) throws -> [ToolchainVersion] {
         let toolchainSelector = try ToolchainSelector(parsing: selector)
-        var installedToolchains = config.listInstalledToolchains(selector: toolchainSelector)
+        // `latest` is the newest complete install. Named selectors still see incomplete installs.
+        let source = if case .latest = toolchainSelector { usable } else { config }
+        var installedToolchains = source.listInstalledToolchains(selector: toolchainSelector)
 
         // This handles the unusual case that the inUse toolchain is not listed in the installed toolchains
         if let inUse = config.inUse, toolchainSelector.matches(toolchain: inUse) && !config.installedToolchains.contains(inUse) {
@@ -263,9 +268,6 @@ struct Uninstall: SwiftlyCommand {
             if pathChanged {
                 try await Self.handlePathChange(ctx)
             }
-        } else {
-            config.inUse = nil
-            try config.save(ctx)
         }
     }
 
@@ -326,6 +328,8 @@ struct Uninstall: SwiftlyCommand {
         verbose: Bool
     ) async throws {
         await ctx.message("Uninstalling \(toolchain)... ", terminator: "")
+        try await Swiftly.currentPlatform.uninstall(ctx, toolchain, verbose: verbose)
+
         let lockFile = Swiftly.currentPlatform.swiftlyHomeDir(ctx) / "swiftly.lock"
         if verbose {
             await ctx.message("Attempting to acquire installation lock at \(lockFile) ...")
@@ -339,8 +343,6 @@ struct Uninstall: SwiftlyCommand {
                 config.inUse = nil
             }
             try config.save(ctx)
-
-            try await Swiftly.currentPlatform.uninstall(ctx, toolchain, verbose: verbose)
             return config
         }
         await ctx.message("done")

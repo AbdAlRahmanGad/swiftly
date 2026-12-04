@@ -298,7 +298,7 @@ import Testing
             )
 
             for toolchain in listInfo.toolchains {
-                #expect(toolchain.location.isEmpty == false)
+                #expect(toolchain.location?.isEmpty == false)
             }
         }
     }

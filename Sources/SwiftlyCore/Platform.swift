@@ -156,6 +156,13 @@ public protocol Platform: Sendable {
 
     /// The toolchains the system itself reports as installed, including any installed outside of swiftly.
     func discoverInstalledToolchains(_ ctx: SwiftlyCoreContext) async throws -> Set<ToolchainVersion>?
+
+    /// Registered toolchain versions that can be uninstalled, including incomplete installations.
+    func registeredToolchainsForUninstall(_ ctx: SwiftlyCoreContext) throws -> Set<ToolchainVersion>
+
+    /// Registered toolchain versions that are not complete enough to use.
+    /// Throws when the platform cannot finish reading its installed toolchains.
+    func incompleteToolchains(_ ctx: SwiftlyCoreContext) throws -> Set<ToolchainVersion>
 }
 
 extension Platform {
@@ -185,6 +192,14 @@ extension Platform {
 
     public func discoverInstalledToolchains(_: SwiftlyCoreContext) async throws -> Set<ToolchainVersion>? {
         nil
+    }
+
+    public func registeredToolchainsForUninstall(_: SwiftlyCoreContext) throws -> Set<ToolchainVersion> {
+        []
+    }
+
+    public func incompleteToolchains(_: SwiftlyCoreContext) throws -> Set<ToolchainVersion> {
+        []
     }
 
 #if os(macOS) || os(Linux)

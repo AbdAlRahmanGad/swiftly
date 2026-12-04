@@ -209,6 +209,7 @@ let package = Package(
             name: "SwiftlyTests",
             dependencies: [
                 "Swiftly",
+                .target(name: "WindowsPlatform", condition: .when(platforms: [.windows])),
                 .product(name: "SystemPackage", package: "swift-system"),
             ],
             resources: [

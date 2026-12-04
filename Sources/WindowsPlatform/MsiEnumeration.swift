@@ -1,5 +1,6 @@
 import CMsi
 import Foundation
+import SwiftlyCore
 import SystemPackage
 import WinSDK
 
@@ -7,12 +8,39 @@ import WinSDK
 struct InstalledSwift: Equatable {
     /// The products' `VersionString`, such as "6.4.1".
     var version: String
-    /// The toolchain root, the folder that holds `usr\bin\swift.exe`.
-    var toolchain: FilePath?
+    /// Each MSI product code for this version and the product's installed component key files.
+    var productPaths: [String: [FilePath]] = [:]
+    /// Toolchain roots, each the folder that holds `usr\bin\swift.exe`.
+    var toolchains: [FilePath] = []
     /// SDK folders, such as `...\Windows.platform\Developer\SDKs\Windows.sdk`.
     var sdks: [FilePath]
-    /// The runtime's `usr\bin`, which holds `swiftCore.dll`.
-    var runtime: FilePath?
+    /// Runtime `usr\bin` folders, each of which holds `swiftCore.dll`.
+    var runtimes: [FilePath] = []
+
+    /// Products that own a registered Swift toolchain, SDK, or runtime component.
+    func removableProductCodes() -> [String] {
+        self.productPaths.compactMap { productCode, paths in
+            paths.contains(where: { MsiEnumeration.piece(forKeyFile: $0.string) != nil })
+                ? productCode
+                : nil
+        }.sorted()
+    }
+
+    /// A toolchain root whose compiler, runtime, and SDK files are all present.
+    func completeToolchainRoot() -> FilePath? {
+        let hasRuntime = self.runtimes.contains {
+            FileManager.default.fileExists(atPath: ($0 / "swiftCore.dll").string)
+        }
+        let hasSDK = self.sdks.contains {
+            FileManager.default.fileExists(atPath: ($0 / "SDKSettings.json").string)
+        }
+        guard hasRuntime, hasSDK else {
+            return nil
+        }
+        return self.toolchains.first {
+            FileManager.default.fileExists(atPath: ($0 / "usr" / "bin" / "swift.exe").string)
+        }
+    }
 }
 
 /// Finds installed Swift toolchains, SDKs and runtimes using only what Windows Installer has
@@ -26,6 +54,24 @@ struct InstalledSwift: Equatable {
 /// products stays the same. A product code always installs the same thing, so installing,
 /// upgrading or removing Swift changes the set and leads to a new walk.
 enum MsiEnumeration {
+    /// The installed Swift versions with their MSI products, grouped by product code.
+    /// Throws when the walk stops short, so a partial list is not treated as every installed product.
+    static func installedSwiftProducts() throws -> [InstalledSwift] {
+        var complete = true
+        let products = Self.swiftProducts(complete: &complete)
+        guard complete else {
+            throw SwiftlyError(message: "Could not finish scanning Windows Installer")
+        }
+        let paths = Self.installedPaths(of: products, complete: &complete)
+        guard complete else {
+            throw SwiftlyError(message: "Could not finish scanning Windows Installer")
+        }
+        return Self.makeInstalledSwiftProducts(
+            products.values.map { (productCode: $0.code, version: $0.version) },
+            paths: paths
+        )
+    }
+
     /// The installed Swift versions, read from `cacheFile` when it was saved for the swift.org
     /// products installed now, or found by walking Windows Installer and then saved there.
     static func installed(cacheFile: FilePath) -> [InstalledSwift] {
@@ -46,11 +92,29 @@ enum MsiEnumeration {
     }
 
     /// The swift.org products visible to the current user, by product code.
+    /// Another publisher is skipped. A failed publisher or version read sets `complete` to false.
     private static func swiftProducts(complete: inout Bool) -> [String: Product] {
-        Dictionary(
-            Self.installedProducts(complete: &complete).filter { $0.publisher == "swift.org" }.map { ($0.code, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var products: [String: Product] = [:]
+        for product in Self.installedProducts(complete: &complete) {
+            guard let publisher = product.info("Publisher") else {
+                complete = false
+                continue
+            }
+            // Only swift.org is kept. Generalizing this scan to other publishers starts here.
+            guard publisher == "swift.org" else {
+                continue
+            }
+            guard let version = product.info("VersionString") else {
+                complete = false
+                continue
+            }
+            var accepted = product
+            accepted.version = version
+            if products[accepted.code] == nil {
+                products[accepted.code] = accepted
+            }
+        }
+        return products
     }
 
     /// Walks the components of `products`. Sets `complete` to false if a Windows Installer call
@@ -61,40 +125,78 @@ enum MsiEnumeration {
         var byVersion: [String: InstalledSwift] = [:]
         for product in products.values {
             let version = product.version
-            var entry = byVersion[version] ?? InstalledSwift(version: version, toolchain: nil, sdks: [], runtime: nil)
+            var entry = byVersion[version] ?? InstalledSwift(version: version, sdks: [])
             for path in paths[product.code] ?? [] {
-                switch Self.piece(forKeyFile: path) {
-                case let .toolchain(root):
-                    // Pick deterministically if two variants of one version are installed.
-                    if entry.toolchain == nil || root.string < entry.toolchain!.string {
-                        entry.toolchain = root
-                    }
-                case let .sdk(folder):
-                    entry.sdks.append(folder)
-                case let .runtime(bin):
-                    entry.runtime = bin
-                case nil:
-                    continue
-                }
+                Self.addInstalledPath(path, to: &entry)
             }
             byVersion[version] = entry
         }
 
         return byVersion.values
-            .map { var e = $0
-                e.sdks.sort { $0.string < $1.string }
-                return e
+            .map { var entry = $0
+                entry.toolchains.sort { $0.string < $1.string }
+                entry.sdks.sort { $0.string < $1.string }
+                entry.runtimes.sort { $0.string < $1.string }
+                return entry
             }
             .sorted { $0.version < $1.version }
+    }
+
+    /// Builds one record per Swift version and keeps each MSI's key files under its product code.
+    static func makeInstalledSwiftProducts(
+        _ products: [(productCode: String, version: String)],
+        paths: [String: [String]]
+    ) -> [InstalledSwift] {
+        var byVersion: [String: InstalledSwift] = [:]
+        for product in products.sorted(by: {
+            ($0.version, $0.productCode) < ($1.version, $1.productCode)
+        }) {
+            var entry = byVersion[product.version]
+                ?? InstalledSwift(version: product.version, sdks: [])
+            let productPaths = (paths[product.productCode] ?? []).sorted()
+            entry.productPaths[product.productCode] = productPaths.map { FilePath($0) }
+            for path in productPaths {
+                Self.addInstalledPath(path, to: &entry)
+            }
+            byVersion[product.version] = entry
+        }
+
+        return byVersion.values
+            .map { var entry = $0
+                entry.toolchains.sort { $0.string < $1.string }
+                entry.sdks.sort { $0.string < $1.string }
+                entry.runtimes.sort { $0.string < $1.string }
+                return entry
+            }
+            .sorted { $0.version < $1.version }
+    }
+
+    /// Adds the piece identified by one installed component key file to a Swift version.
+    private static func addInstalledPath(_ path: String, to entry: inout InstalledSwift) {
+        switch Self.piece(forKeyFile: path) {
+        case let .toolchain(root):
+            if !entry.toolchains.contains(root) {
+                entry.toolchains.append(root)
+            }
+        case let .sdk(folder):
+            entry.sdks.append(folder)
+        case let .runtime(bin):
+            if !entry.runtimes.contains(bin) {
+                entry.runtimes.append(bin)
+            }
+        case nil:
+            break
+        }
     }
 
     /// A walk's result, with the swift.org product codes it was found for.
     private struct Cache: Codable {
         struct Entry: Codable {
             var version: String
-            var toolchain: String?
+            /// An older cache stored one `toolchain` string. Decoding that file fails and the next lookup walks again.
+            var toolchains: [String]
             var sdks: [String]
-            var runtime: String?
+            var runtimes: [String]
         }
 
         var products: [String]
@@ -103,7 +205,12 @@ enum MsiEnumeration {
         init(products: [String], installed: [InstalledSwift]) {
             self.products = products
             self.entries = installed.map {
-                Entry(version: $0.version, toolchain: $0.toolchain?.string, sdks: $0.sdks.map(\.string), runtime: $0.runtime?.string)
+                Entry(
+                    version: $0.version,
+                    toolchains: $0.toolchains.map(\.string),
+                    sdks: $0.sdks.map(\.string),
+                    runtimes: $0.runtimes.map(\.string)
+                )
             }
         }
 
@@ -111,9 +218,9 @@ enum MsiEnumeration {
             self.entries.map {
                 InstalledSwift(
                     version: $0.version,
-                    toolchain: $0.toolchain.map { FilePath($0) },
+                    toolchains: $0.toolchains.map { FilePath($0) },
                     sdks: $0.sdks.map { FilePath($0) },
-                    runtime: $0.runtime.map { FilePath($0) }
+                    runtimes: $0.runtimes.map { FilePath($0) }
                 )
             }
         }
@@ -122,7 +229,7 @@ enum MsiEnumeration {
         /// product codes as they were.
         var pathsExist: Bool {
             self.entries.allSatisfy { entry in
-                ([entry.toolchain, entry.runtime].compactMap { $0 } + entry.sdks).allSatisfy {
+                (entry.toolchains + entry.runtimes + entry.sdks).allSatisfy {
                     FileManager.default.fileExists(atPath: $0)
                 }
             }
@@ -176,7 +283,10 @@ enum MsiEnumeration {
         let code: String
         let context: MSIINSTALLCONTEXT
         let sid: String?
+        /// `VersionString`, stored once this product has been accepted as swift.org.
+        var version: String = ""
 
+        /// `nil` means the read failed. An empty string is a real value.
         func info(_ property: String) -> String? {
             MsiEnumeration.readString { buffer, length in
                 withWide(self.code) { code in
@@ -189,11 +299,9 @@ enum MsiEnumeration {
             }
         }
 
-        var version: String { self.info("VersionString") ?? "" }
-        var publisher: String { self.info("Publisher") ?? "" }
-
-        /// Full path of the key file of `componentCode`, if it's installed locally.
-        func componentPath(_ componentCode: String) -> String? {
+        /// Local key-file path of `componentCode`. `failed` is set when the lookup itself failed.
+        /// Absent and source-only states are no local file.
+        func componentPath(_ componentCode: String) -> (path: String?, failed: Bool) {
             var capacity: UInt32 = 512
             while true {
                 var buffer = [WCHAR](repeating: 0, count: Int(capacity))
@@ -209,7 +317,19 @@ enum MsiEnumeration {
                     capacity = length + 1
                     continue
                 }
-                return state == INSTALLSTATE_LOCAL ? string(from: buffer) : nil
+                if state == INSTALLSTATE_LOCAL {
+                    return (string(from: buffer), false)
+                }
+                if state == INSTALLSTATE_ABSENT
+                    || state == INSTALLSTATE_NOTUSED
+                    || state == INSTALLSTATE_UNKNOWN
+                    || state == INSTALLSTATE_ADVERTISED
+                    || state == INSTALLSTATE_SOURCE
+                    || state == INSTALLSTATE_SOURCEABSENT
+                {
+                    return (nil, false)
+                }
+                return (nil, true)
             }
         }
     }
@@ -240,16 +360,22 @@ enum MsiEnumeration {
                 }
             }
             for client in clients {
-                guard let product = products[client.code], let path = product.componentPath(component.code) else {
+                guard let product = products[client.code] else {
                     continue
                 }
-                paths[client.code, default: []].append(path)
+                let found = product.componentPath(component.code)
+                if found.failed {
+                    complete = false
+                } else if let path = found.path {
+                    paths[client.code, default: []].append(path)
+                }
             }
         }
         return paths
     }
 
     /// Calls an MSI "fill this buffer" function, growing the buffer on ERROR_MORE_DATA.
+    /// `nil` is a failed call, including `ERROR_UNKNOWN_PRODUCT` (1605). An empty string is a real value.
     fileprivate static func readString(
         _ call: (UnsafeMutablePointer<WCHAR>, UnsafeMutablePointer<UInt32>) -> UInt32
     ) -> String? {
